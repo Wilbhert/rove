@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "skills": {
+    "brainstorming": {
+      "source": "obra/superpowers",
+      "sourceType": "github",
+      "skillPath": "skills/brainstorming/SKILL.md",
+      "computedHash": "0eb8e9ba100985eb4da20c46807268cafd72ec1c4ea58132edf9be6c469867fe"
+    },
+    "esp32-debugging": {
+      "source": "laurigates/mcu-tinkering-lab",
+      "sourceType": "github",
+      "skillPath": ".claude/skills/esp32-debugging/SKILL.md",
+      "computedHash": "ce2a5415732036f5eb64042f4caf4bccc2e717625d703ce83300d716881dcc5b"
+    },
+    "websocket-development": {
+      "source": "mindrally/skills",
+      "sourceType": "github",
+      "skillPath": "websocket-development/SKILL.md",
+      "computedHash": "1ef400093361674085068a0798e8ddb65ef02d04ed5f6192094ed1aca47d4e56"
+    }
+  }
+}
