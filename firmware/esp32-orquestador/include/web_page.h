@@ -63,7 +63,6 @@ static const char INDEX_HTML[] PROGMEM = R"html(
       ws.onopen = function () { setEstado(true); };
       ws.onclose = function () {
         setEstado(false);
-        setTimeout(conectar, 1000);
       };
       ws.onerror = function () { ws.close(); };
     }
