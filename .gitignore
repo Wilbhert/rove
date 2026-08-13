@@ -1,0 +1,6 @@
+.pio/
+.vscode/
+*.exe
+tests/test_protocol
+tests/test_protocol.exe
+firmware/esp32-orquestador/include/wifi_secrets.local.h
