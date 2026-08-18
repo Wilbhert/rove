@@ -16,9 +16,14 @@ static const uint16_t PUERTO_TCP = 9000;
 static const unsigned long TIMEOUT_MS = 2000;
 static const unsigned long REINTENTO_MS = 1000;
 
+struct BufferLinea {
+  char datos[48];
+  uint8_t len;
+};
+
 Robot robot;
-char linea[48];
-uint8_t linea_len = 0;
+BufferLinea linea_serial = {{0}, 0};
+BufferLinea linea_tcp = {{0}, 0};
 WiFiClient cli;
 unsigned long ultima_linea = 0;
 unsigned long ultimo_intento = 0;
@@ -92,8 +97,10 @@ void procesar_linea(char* s) {
   if (n == 0) {
     return;
   }
-  ultima_linea = millis();
   bool ok = robot_aplicar(&robot, s);
+  if (ok) {
+    ultima_linea = millis();
+  }
   escribir_pines();
   char txt[33];
   if (extraer_txt(s, txt, sizeof(txt))) {
@@ -103,18 +110,18 @@ void procesar_linea(char* s) {
   Serial.println(s);
 }
 
-void poll_stream(Stream& s) {
+void poll_stream(Stream& s, BufferLinea& linea) {
   while (s.available() > 0) {
     char c = (char)s.read();
     if (c == '\n') {
-      linea[linea_len] = 0;
-      procesar_linea(linea);
-      linea_len = 0;
+      linea.datos[linea.len] = 0;
+      procesar_linea(linea.datos);
+      linea.len = 0;
     } else if (c != '\r') {
-      if (linea_len < sizeof(linea) - 1) {
-        linea[linea_len++] = c;
+      if (linea.len < sizeof(linea.datos) - 1) {
+        linea.datos[linea.len++] = c;
       } else {
-        linea_len = 0;
+        linea.len = 0;
       }
     }
   }
@@ -164,7 +171,7 @@ void setup() {
 }
 
 void loop() {
-  poll_stream(Serial);
+  poll_stream(Serial, linea_serial);
   if (WiFi.status() != WL_CONNECTED) {
     failsafe();
     return;
@@ -174,7 +181,7 @@ void loop() {
     conectar_tcp();
     return;
   }
-  poll_stream(cli);
+  poll_stream(cli, linea_tcp);
   if (millis() - ultima_linea >= TIMEOUT_MS) {
     failsafe();
   }
