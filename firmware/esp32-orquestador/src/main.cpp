@@ -79,7 +79,18 @@ void onWs(AsyncWebSocket* server, AsyncWebSocketClient* client, AwsEventType typ
       memcpy(buf, data, n);
       buf[n] = 0;
       if (linea_desde_ws(buf) && client->id() == mando_id) {
-        encolar(buf);
+        char txt[33];
+        if (extraer_txt(buf, txt, sizeof(txt))) {
+          if (txt[0] == 0) {
+            encolar("TXT");
+          } else {
+            char cmd[48];
+            snprintf(cmd, sizeof(cmd), "TXT %s", txt);
+            encolar(cmd);
+          }
+        } else {
+          encolar(buf);
+        }
       }
     }
   }
