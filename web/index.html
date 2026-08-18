@@ -77,6 +77,13 @@
     .pad .r { grid-column: 3; grid-row: 2; }
     .pad .d { grid-column: 2; grid-row: 3; }
     .hint { text-align: center; color: var(--muted); font-size: .8rem; margin-top: 14px; }
+    .speed { margin: 18px 0 10px; }
+    .speed label {
+      display: flex; justify-content: space-between;
+      color: var(--muted); font-size: .85rem; margin-bottom: 6px;
+    }
+    input[type=range] { width: 100%; accent-color: var(--cyan); }
+    .txtrow { display: flex; gap: 8px; margin-top: 12px; }
   </style>
 </head>
 <body>
@@ -103,7 +110,15 @@
       <button type="button" class="r" data-cmd="RIGHT">→</button>
       <button type="button" class="d" data-cmd="BACK">↓</button>
     </div>
-    <p class="hint">Misma WiFi · un toque, sigue hasta Parar</p>
+    <div class="speed">
+      <label>Velocidad <span id="veln">50</span>%</label>
+      <input id="vel" type="range" min="0" max="100" value="50">
+    </div>
+    <div class="txtrow">
+      <input id="lcdtxt" type="text" maxlength="32" placeholder="Texto LCD (ASCII)" />
+      <button type="button" class="ghost" id="enviartxt">Enviar</button>
+    </div>
+    <p class="hint">Misma WiFi · slider en vivo · LCD ASCII</p>
   </div>
   <script>
     const estado = document.getElementById("estado");
@@ -142,16 +157,51 @@
     document.getElementById("aplicarcam").onclick = aplicarCam;
 
     let ws;
+    let lastSpd = 0;
+    const vel = document.getElementById("vel");
+    const veln = document.getElementById("veln");
+    const lcdtxt = document.getElementById("lcdtxt");
+
     function setEstado(ok) {
       estado.textContent = ok ? "conectado" : "desconectado";
       pill.className = ok ? "pill on" : "pill off";
     }
+
+    function sendSpd(force) {
+      veln.textContent = vel.value;
+      var now = Date.now();
+      if (!force && now - lastSpd < 100) return;
+      lastSpd = now;
+      if (ws && ws.readyState === 1) {
+        ws.send("SPD " + vel.value);
+      }
+    }
+
+    function enviarTxt() {
+      if (ws && ws.readyState === 1) {
+        ws.send("TXT " + lcdtxt.value);
+      }
+    }
+
     function conectar() {
       ws = new WebSocket("ws://" + location.host + "/ws");
-      ws.onopen = function () { setEstado(true); };
+      ws.onopen = function () {
+        setEstado(true);
+        sendSpd(true);
+      };
       ws.onclose = function () { setEstado(false); };
       ws.onerror = function () { ws.close(); };
     }
+
+    vel.oninput = function () { sendSpd(false); };
+    document.getElementById("enviartxt").onclick = enviarTxt;
+    lcdtxt.addEventListener("keydown", function (e) {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        enviarTxt();
+      }
+    });
+
     document.querySelectorAll("button[data-cmd]").forEach(function (btn) {
       btn.onclick = function () {
         if (ws && ws.readyState === 1) {
