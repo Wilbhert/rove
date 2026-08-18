@@ -197,6 +197,7 @@ static const char INDEX_HTML[] PROGMEM = R"html(
     }
 
     vel.oninput = function () { sendSpd(false); };
+    vel.onchange = function () { sendSpd(true); };
     document.getElementById("enviartxt").onclick = enviarTxt;
     lcdtxt.addEventListener("keydown", function (e) {
       if (e.key === "Enter") {
