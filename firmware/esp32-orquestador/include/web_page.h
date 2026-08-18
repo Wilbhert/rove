@@ -182,7 +182,8 @@ static const char INDEX_HTML[] PROGMEM = R"html(
 
     function enviarTxt() {
       if (ws && ws.readyState === 1) {
-        ws.send("TXT " + lcdtxt.value);
+        var texto = lcdtxt.value.replace(/[^\x20-\x7E]/g, "");
+        ws.send("TXT " + texto);
       }
     }
 

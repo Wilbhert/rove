@@ -35,14 +35,14 @@ firmware/esp32-cam            no tocar; ver README de esa carpeta
 Tests de protocolo (sin hardware):
 
 ```text
-g++ -std=c++17 tests/test_protocol.cpp -o tests/test_protocol.exe
+g++ -std=c++17 -I firmware/shared tests/test_protocol.cpp -o tests/test_protocol.exe
 .\tests\test_protocol.exe
 ```
 
 ## Uso
 
 1. CAM, orquestador y R4 en la misma WiFi.
-2. Monitor ESP 115200: copiar la IP al navegador y a `ORQUESTADOR_IP` del R4.
+2. Monitor ESP 115200: copiar la IP al navegador y a `ORQUESTADOR_IP` del R4. El orquestador sirve TCP en el puerto 9000 y el R4 se conecta como cliente.
 3. Navegador: `http://IP-del-ESP/`.
 4. Pegar URL del stream de la CAM.
 5. Iniciar, luego flechas. Slider 50 % por defecto; al arrastrar cambia PWM. Enviar texto al LCD (ASCII, 32).
