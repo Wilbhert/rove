@@ -1,40 +1,62 @@
 #pragma once
 
+#include <stdint.h>
 #include <string.h>
+#include "commands.h"
 
 enum Estado { ESTADO_PARADO = 0, ESTADO_LISTO = 1 };
 
 struct MotorPins {
-  bool ena;
+  uint8_t ena;
   bool in1;
   bool in2;
   bool in3;
   bool in4;
-  bool enb;
+  uint8_t enb;
 };
 
 struct Robot {
   Estado estado;
+  uint8_t velocidad;
+  bool marcha;
   MotorPins pins;
 };
 
+inline uint8_t pwm_desde_pct(int pct) {
+  if (pct < 0) {
+    pct = 0;
+  }
+  if (pct > 100) {
+    pct = 100;
+  }
+  return (uint8_t)((pct * 255) / 100);
+}
+
 inline void motores_off(Robot* r) {
-  r->pins.ena = false;
+  r->pins.ena = 0;
   r->pins.in1 = false;
   r->pins.in2 = false;
   r->pins.in3 = false;
   r->pins.in4 = false;
-  r->pins.enb = false;
+  r->pins.enb = 0;
+  r->marcha = false;
 }
 
 inline void robot_init(Robot* r) {
   r->estado = ESTADO_PARADO;
+  r->velocidad = 50;
   motores_off(r);
 }
 
+inline void aplicar_pwm(Robot* r) {
+  uint8_t p = pwm_desde_pct(r->velocidad);
+  r->pins.ena = p;
+  r->pins.enb = p;
+}
+
 inline void aplicar_movimiento(Robot* r, const char* cmd) {
-  r->pins.ena = true;
-  r->pins.enb = true;
+  r->marcha = true;
+  aplicar_pwm(r);
   if (strcmp(cmd, "FWD") == 0) {
     r->pins.in1 = true;
     r->pins.in2 = false;
@@ -61,6 +83,21 @@ inline void aplicar_movimiento(Robot* r, const char* cmd) {
 inline bool robot_aplicar(Robot* r, const char* cmd) {
   if (cmd == 0) {
     return false;
+  }
+  if (es_hb(cmd)) {
+    return true;
+  }
+  int spd = 0;
+  if (parse_spd(cmd, &spd)) {
+    r->velocidad = (uint8_t)spd;
+    if (r->marcha) {
+      aplicar_pwm(r);
+    }
+    return true;
+  }
+  char txt[33];
+  if (extraer_txt(cmd, txt, sizeof(txt))) {
+    return true;
   }
   if (strcmp(cmd, "PARAR") == 0) {
     r->estado = ESTADO_PARADO;
