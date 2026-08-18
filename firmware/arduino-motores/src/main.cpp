@@ -1,7 +1,10 @@
 #include <Arduino.h>
-#include <SoftwareSerial.h>
+#include <WiFiS3.h>
+#include <Wire.h>
+#include <LiquidCrystal_I2C.h>
 #include "commands.h"
 #include "protocol.h"
+#include "wifi_secrets.h"
 
 static const uint8_t PIN_ENA = 5;
 static const uint8_t PIN_IN1 = 6;
@@ -9,21 +12,75 @@ static const uint8_t PIN_IN2 = 7;
 static const uint8_t PIN_IN3 = 8;
 static const uint8_t PIN_IN4 = 9;
 static const uint8_t PIN_ENB = 3;
-static const uint8_t PIN_RX_ESP = 10;
-static const uint8_t PIN_TX_UNUSED = 11;
+static const uint16_t PUERTO_TCP = 9000;
+static const unsigned long TIMEOUT_MS = 2000;
+static const unsigned long REINTENTO_MS = 1000;
 
-SoftwareSerial link(PIN_RX_ESP, PIN_TX_UNUSED);
 Robot robot;
-char linea[32];
+char linea[48];
 uint8_t linea_len = 0;
+WiFiClient cli;
+unsigned long ultima_linea = 0;
+unsigned long ultimo_intento = 0;
+uint8_t lcd_addr = 0x27;
+LiquidCrystal_I2C lcd(0x27, 16, 2);
+bool lcd_ok = false;
+
+uint8_t detectar_lcd() {
+  Wire.begin();
+  Wire.beginTransmission(0x27);
+  if (Wire.endTransmission() == 0) {
+    return 0x27;
+  }
+  Wire.beginTransmission(0x3F);
+  if (Wire.endTransmission() == 0) {
+    return 0x3F;
+  }
+  return 0x27;
+}
+
+void lcd_boot() {
+  lcd_addr = detectar_lcd();
+  lcd = LiquidCrystal_I2C(lcd_addr, 16, 2);
+  lcd.init();
+  lcd.backlight();
+  lcd.clear();
+  lcd.setCursor(0, 0);
+  lcd.print("R4 listo");
+  lcd_ok = true;
+}
+
+void lcd_texto(const char* txt) {
+  if (!lcd_ok) {
+    return;
+  }
+  char l1[17];
+  char l2[17];
+  lcd_partir(txt, l1, l2);
+  lcd.clear();
+  lcd.setCursor(0, 0);
+  lcd.print(l1);
+  lcd.setCursor(0, 1);
+  lcd.print(l2);
+}
 
 void escribir_pines() {
-  digitalWrite(PIN_ENA, robot.pins.ena ? HIGH : LOW);
+  analogWrite(PIN_ENA, robot.pins.ena);
   digitalWrite(PIN_IN1, robot.pins.in1 ? HIGH : LOW);
   digitalWrite(PIN_IN2, robot.pins.in2 ? HIGH : LOW);
   digitalWrite(PIN_IN3, robot.pins.in3 ? HIGH : LOW);
   digitalWrite(PIN_IN4, robot.pins.in4 ? HIGH : LOW);
-  digitalWrite(PIN_ENB, robot.pins.enb ? HIGH : LOW);
+  analogWrite(PIN_ENB, robot.pins.enb);
+}
+
+void failsafe() {
+  if (robot.estado == ESTADO_PARADO && !robot.marcha) {
+    escribir_pines();
+    return;
+  }
+  robot_aplicar(&robot, "PARAR");
+  escribir_pines();
+  Serial.println("FAILSAFE PARAR");
 }
 
 void procesar_linea(char* s) {
@@ -35,8 +92,13 @@ void procesar_linea(char* s) {
   if (n == 0) {
     return;
   }
+  ultima_linea = millis();
   bool ok = robot_aplicar(&robot, s);
   escribir_pines();
+  char txt[33];
+  if (extraer_txt(s, txt, sizeof(txt))) {
+    lcd_texto(txt);
+  }
   Serial.print(ok ? "OK " : "IGN ");
   Serial.println(s);
 }
@@ -58,6 +120,19 @@ void poll_stream(Stream& s) {
   }
 }
 
+void conectar_tcp() {
+  if (millis() - ultimo_intento < REINTENTO_MS) {
+    return;
+  }
+  ultimo_intento = millis();
+  Serial.print("TCP ");
+  Serial.println(ORQUESTADOR_IP);
+  if (cli.connect(ORQUESTADOR_IP, PUERTO_TCP)) {
+    ultima_linea = millis();
+    Serial.println("TCP ok");
+  }
+}
+
 void setup() {
   pinMode(PIN_ENA, OUTPUT);
   pinMode(PIN_IN1, OUTPUT);
@@ -67,12 +142,40 @@ void setup() {
   pinMode(PIN_ENB, OUTPUT);
   robot_init(&robot);
   escribir_pines();
-  Serial.begin(9600);
-  link.begin(9600);
-  Serial.println("arduino-motores listo PARADO");
+  Serial.begin(115200);
+  delay(400);
+  lcd_boot();
+  Serial.println("arduino-motores R4 PARADO");
+
+  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+  Serial.print("WiFi");
+  unsigned long t0 = millis();
+  while (WiFi.status() != WL_CONNECTED && millis() - t0 < 20000) {
+    delay(400);
+    Serial.print(".");
+  }
+  Serial.println();
+  if (WiFi.status() == WL_CONNECTED) {
+    Serial.print("IP ");
+    Serial.println(WiFi.localIP());
+  } else {
+    Serial.println("WiFi fail (USB Serial sigue activo)");
+  }
 }
 
 void loop() {
   poll_stream(Serial);
-  poll_stream(link);
+  if (WiFi.status() != WL_CONNECTED) {
+    failsafe();
+    return;
+  }
+  if (!cli.connected()) {
+    failsafe();
+    conectar_tcp();
+    return;
+  }
+  poll_stream(cli);
+  if (millis() - ultima_linea >= TIMEOUT_MS) {
+    failsafe();
+  }
 }
