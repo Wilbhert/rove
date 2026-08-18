@@ -7,17 +7,20 @@
 #include "wifi_secrets.h"
 #include "web_page.h"
 
-static const int PIN_UART_RX_UNUSED = 16;
-static const int PIN_UART_TX = 17;
 static const int PIN_LED = 2;
+static const uint16_t PUERTO_TCP = 9000;
+static const unsigned long HB_MS = 500;
 
 AsyncWebServer server(80);
 AsyncWebSocket ws("/ws");
+WiFiServer tcp(PUERTO_TCP);
+WiFiClient r4;
 
 uint32_t mando_id = 0;
 volatile bool hay_cmd = false;
-char cmd_pendiente[16];
+char cmd_pendiente[48];
 unsigned long led_apagar = 0;
+unsigned long hb_proximo = 0;
 
 void encolar(const char* cmd) {
   strncpy(cmd_pendiente, cmd, sizeof(cmd_pendiente) - 1);
@@ -25,13 +28,32 @@ void encolar(const char* cmd) {
   hay_cmd = true;
 }
 
-void uart_enviar(const char* cmd) {
+void tcp_enviar(const char* cmd) {
   digitalWrite(PIN_LED, HIGH);
   led_apagar = millis() + 120;
-  Serial2.print(cmd);
-  Serial2.print('\n');
-  Serial.print("UART ");
+  if (!r4.connected()) {
+    Serial.print("SIN R4 ");
+    Serial.println(cmd);
+    return;
+  }
+  r4.print(cmd);
+  r4.print('\n');
+  Serial.print("TCP ");
   Serial.println(cmd);
+}
+
+void aceptar_r4() {
+  WiFiClient n = tcp.available();
+  if (!n) {
+    return;
+  }
+  if (r4.connected()) {
+    r4.stop();
+  }
+  r4 = n;
+  r4.setNoDelay(true);
+  hb_proximo = millis();
+  Serial.println("R4 TCP ok");
 }
 
 void onWs(AsyncWebSocket* server, AsyncWebSocketClient* client, AwsEventType type,
@@ -52,11 +74,11 @@ void onWs(AsyncWebSocket* server, AsyncWebSocketClient* client, AwsEventType typ
   } else if (type == WS_EVT_DATA) {
     AwsFrameInfo* info = (AwsFrameInfo*)arg;
     if (info->final && info->index == 0 && info->opcode == WS_TEXT) {
-      char buf[16];
+      char buf[48];
       size_t n = len < sizeof(buf) - 1 ? len : sizeof(buf) - 1;
       memcpy(buf, data, n);
       buf[n] = 0;
-      if (comando_permitido(buf) && client->id() == mando_id) {
+      if (linea_desde_ws(buf) && client->id() == mando_id) {
         encolar(buf);
       }
     }
@@ -75,7 +97,6 @@ void setup() {
   digitalWrite(PIN_LED, LOW);
   Serial.begin(115200);
   delay(500);
-  Serial2.begin(9600, SERIAL_8N1, PIN_UART_RX_UNUSED, PIN_UART_TX);
   WiFi.onEvent(onWifi);
   WiFi.mode(WIFI_STA);
   WiFi.setTxPower(WIFI_POWER_11dBm);
@@ -89,6 +110,10 @@ void setup() {
   Serial.print("IP ");
   Serial.println(WiFi.localIP());
 
+  tcp.begin();
+  tcp.setNoDelay(true);
+  Serial.printf("TCP %u\n", PUERTO_TCP);
+
   ws.onEvent(onWs);
   server.addHandler(&ws);
   server.on("/", HTTP_GET, [](AsyncWebServerRequest* req) {
@@ -101,9 +126,14 @@ void setup() {
 }
 
 void loop() {
+  aceptar_r4();
   if (hay_cmd) {
     hay_cmd = false;
-    uart_enviar(cmd_pendiente);
+    tcp_enviar(cmd_pendiente);
+  }
+  if (r4.connected() && millis() >= hb_proximo) {
+    hb_proximo = millis() + HB_MS;
+    r4.print("HB\n");
   }
   if (led_apagar != 0 && millis() >= led_apagar) {
     digitalWrite(PIN_LED, LOW);
