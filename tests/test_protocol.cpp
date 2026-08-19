@@ -42,6 +42,50 @@ int main() {
   CHECK(linea_desde_ws("TXT"));
   CHECK(linea_desde_ws("TXT hola"));
   CHECK(!linea_desde_ws("TXT niño"));
+  CHECK(es_hb("HB"));
+  CHECK(es_alive("ALIVE"));
+  CHECK(!es_alive("ALIVE "));
+  CHECK(es_cam_alive("CAM ALIVE"));
+  CHECK(!linea_desde_ws("ALIVE"));
+  CHECK(!linea_desde_ws("CAM ALIVE"));
+  CHECK(!linea_desde_ws("ACK FWD"));
+  CHECK(!linea_desde_ws("STAT ws=1 r4=1 cam=0"));
+  CHECK(linea_uplink_r4("ALIVE"));
+  CHECK(linea_uplink_r4("ACK PARAR"));
+  CHECK(!linea_uplink_r4("HB"));
+  CHECK(linea_uplink_cam("CAM ALIVE"));
+  CHECK(linea_uplink_cam("ACK VID 0"));
+  CHECK(!linea_uplink_cam("HB"));
+
+  char ack[48];
+  CHECK(parse_ack("ACK FWD", ack, sizeof(ack)));
+  CHECK(strcmp(ack, "FWD") == 0);
+  CHECK(parse_ack("ACK SPD 50", ack, sizeof(ack)));
+  CHECK(strcmp(ack, "SPD 50") == 0);
+  CHECK(!parse_ack("ACK", ack, sizeof(ack)));
+
+  char stat[32];
+  CHECK(formar_stat(1, 0, 1, stat, sizeof(stat)));
+  CHECK(strcmp(stat, "STAT ws=1 r4=0 cam=1") == 0);
+  int ws = 0;
+  int r4f = 0;
+  int camf = 0;
+  CHECK(parse_stat("STAT ws=1 r4=0 cam=1", &ws, &r4f, &camf));
+  CHECK(ws == 1 && r4f == 0 && camf == 1);
+
+  int lamp = -1;
+  CHECK(parse_lamp("LAMP 0", &lamp) && lamp == 0);
+  CHECK(parse_lamp("LAMP 1", &lamp) && lamp == 1);
+  CHECK(!parse_lamp("LAMP 2", &lamp));
+  CHECK(linea_desde_ws("LAMP 1"));
+  CHECK(!linea_desde_ws("LAMP 2"));
+
+  CHECK(parse_vid("VID 0", &lamp) && lamp == 0);
+  CHECK(parse_vid("VID 1", &lamp) && lamp == 1);
+  CHECK(!parse_vid("VID 2", &lamp));
+  CHECK(linea_desde_ws("VID 1"));
+  CHECK(!linea_desde_ws("VID 2"));
+
   CHECK(!es_hb("FWD"));
   CHECK(es_hb("HB"));
 
@@ -82,6 +126,14 @@ int main() {
   check_off(&r);
 
   CHECK(robot_aplicar(&r, "FWD") == true);
+  CHECK(r.estado == ESTADO_LISTO);
+  CHECK(r.marcha == true);
+  CHECK(r.pins.in1 == false);
+  CHECK(r.pins.in2 == true);
+  CHECK(r.pins.in3 == true);
+  CHECK(r.pins.in4 == false);
+
+  CHECK(robot_aplicar(&r, "PARAR") == true);
   CHECK(r.estado == ESTADO_PARADO);
   check_off(&r);
 
@@ -93,8 +145,8 @@ int main() {
   CHECK(r.marcha == true);
   CHECK(r.pins.ena == 127);
   CHECK(r.pins.enb == 127);
-  CHECK(r.pins.in1 == true);
-  CHECK(r.pins.in2 == false);
+  CHECK(r.pins.in1 == false);
+  CHECK(r.pins.in2 == true);
   CHECK(r.pins.in3 == true);
   CHECK(r.pins.in4 == false);
 
@@ -102,19 +154,21 @@ int main() {
   CHECK(r.velocidad == 80);
   CHECK(r.pins.ena == pwm_desde_pct(80));
   CHECK(r.pins.enb == pwm_desde_pct(80));
-  CHECK(r.pins.in1 == true);
+  CHECK(r.pins.in2 == true);
 
   CHECK(robot_aplicar(&r, "HB") == true);
   CHECK(r.estado == ESTADO_LISTO);
-  CHECK(r.pins.in1 == true);
+  CHECK(r.pins.in2 == true);
   CHECK(r.velocidad == 80);
 
   CHECK(robot_aplicar(&r, "TXT hola") == true);
-  CHECK(r.pins.in1 == true);
+  CHECK(r.pins.in2 == true);
 
   CHECK(robot_aplicar(&r, "BACK") == true);
-  CHECK(r.pins.in1 == false);
-  CHECK(r.pins.in2 == true);
+  CHECK(r.pins.in1 == true);
+  CHECK(r.pins.in2 == false);
+  CHECK(r.pins.in3 == false);
+  CHECK(r.pins.in4 == true);
   CHECK(r.pins.ena == pwm_desde_pct(80));
 
   CHECK(robot_aplicar(&r, "PARAR") == true);
@@ -135,7 +189,7 @@ int main() {
   robot_aplicar(&r, "FWD");
   CHECK(robot_aplicar(&r, "INICIAR") == true);
   CHECK(r.estado == ESTADO_LISTO);
-  CHECK(r.pins.in1 == true);
+  CHECK(r.pins.in2 == true);
 
   if (fails) {
     std::printf("%d checks failed\n", fails);

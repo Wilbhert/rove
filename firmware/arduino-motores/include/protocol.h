@@ -57,26 +57,27 @@ inline void aplicar_pwm(Robot* r) {
 inline void aplicar_movimiento(Robot* r, const char* cmd) {
   r->marcha = true;
   aplicar_pwm(r);
+  // Ajustado al cableado L298N: los motores van cruzados respecto al esquema nominal.
   if (strcmp(cmd, "FWD") == 0) {
-    r->pins.in1 = true;
-    r->pins.in2 = false;
+    r->pins.in1 = false;
+    r->pins.in2 = true;
     r->pins.in3 = true;
     r->pins.in4 = false;
   } else if (strcmp(cmd, "BACK") == 0) {
-    r->pins.in1 = false;
-    r->pins.in2 = true;
+    r->pins.in1 = true;
+    r->pins.in2 = false;
     r->pins.in3 = false;
     r->pins.in4 = true;
   } else if (strcmp(cmd, "LEFT") == 0) {
     r->pins.in1 = false;
     r->pins.in2 = true;
-    r->pins.in3 = true;
-    r->pins.in4 = false;
+    r->pins.in3 = false;
+    r->pins.in4 = true;
   } else if (strcmp(cmd, "RIGHT") == 0) {
     r->pins.in1 = true;
     r->pins.in2 = false;
-    r->pins.in3 = false;
-    r->pins.in4 = true;
+    r->pins.in3 = true;
+    r->pins.in4 = false;
   }
 }
 
@@ -110,6 +111,9 @@ inline bool robot_aplicar(Robot* r, const char* cmd) {
   }
   if (strcmp(cmd, "FWD") == 0 || strcmp(cmd, "BACK") == 0 ||
       strcmp(cmd, "LEFT") == 0 || strcmp(cmd, "RIGHT") == 0) {
+    if (r->estado == ESTADO_PARADO) {
+      r->estado = ESTADO_LISTO;
+    }
     if (r->estado == ESTADO_LISTO) {
       aplicar_movimiento(r, cmd);
     }

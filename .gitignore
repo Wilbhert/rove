@@ -4,4 +4,7 @@
 tests/test_protocol
 tests/test_protocol.exe
 firmware/esp32-orquestador/include/wifi_secrets.local.h
+
+.superpowers/
 firmware/arduino-motores/include/wifi_secrets.local.h
+firmware/esp32-cam/include/wifi_secrets.h
