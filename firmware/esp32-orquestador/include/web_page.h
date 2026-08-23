@@ -1,5 +1,8 @@
 #pragma once
 
+// Autogenerado por scripts/gen_web_page.py. No edites este archivo a mano:
+// cambia web/index.html y vuelve a ejecutar el script.
+// INDEX_HTML es la página completa guardada en flash (PROGMEM).
 static const char INDEX_HTML[] PROGMEM = R"html(
 <!DOCTYPE html>
 <html lang="es">
@@ -7,7 +10,13 @@ static const char INDEX_HTML[] PROGMEM = R"html(
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Robot</title>
+  <!--
+    Página de control del robot. El ESP32 orquestador la sirve en http://su-IP/.
+    Tres pastillas (Web / Motores / Cam) dicen si cada pieza está viva.
+    El video NO pasa por el orquestador: el <img> pide el MJPEG a la CAM.
+  -->
   <style>
+    /* Paleta: colores con nombre para no repetir códigos hex. */
     :root {
       --bg: #071018;
       --panel: #0f1c28;
@@ -34,6 +43,7 @@ static const char INDEX_HTML[] PROGMEM = R"html(
     h1 { margin: 0; font-size: 1.25rem; letter-spacing: .04em; flex: 1 1 140px; }
     h1 span { color: var(--cyan); }
     .status { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
+    /* Pastilla = chip con un puntito verde/rojo. */
     .pill {
       display: flex; align-items: center; gap: 6px;
       padding: 5px 9px; border-radius: 999px;
@@ -70,6 +80,7 @@ static const char INDEX_HTML[] PROGMEM = R"html(
     .actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 18px; }
     .go { background: linear-gradient(180deg, #49f0b3, #1fb37e); color: #042016; border-radius: 14px; padding: 16px; font-size: 1.05rem; }
     .halt { background: linear-gradient(180deg, #ff7a86, #e23b4c); border-radius: 14px; padding: 16px; font-size: 1.05rem; }
+    /* Cruz de flechas: 3x3, solo se usan arriba/izq/der/abajo. */
     .pad {
       display: grid; grid-template-columns: 1fr 1fr 1fr; grid-template-rows: 1fr 1fr 1fr;
       gap: 10px; width: min(280px, 100%); margin: 0 auto;
@@ -139,15 +150,18 @@ static const char INDEX_HTML[] PROGMEM = R"html(
     <p id="ackhint" class="ackhint"></p>
   </div>
   <script>
+    // ---- Atajos a los elementos de la página ----
     const pillWs = document.getElementById("pill-ws");
     const pillR4 = document.getElementById("pill-r4");
     const pillCam = document.getElementById("pill-cam");
     const ackhint = document.getElementById("ackhint");
     const camurl = document.getElementById("camurl");
     const cam = document.getElementById("cam");
+    // localStorage = cajón del navegador que sobrevive a recargar la página.
     const saved = localStorage.getItem("cam_url") || "";
     camurl.value = saved;
 
+    // Completa una URL de cámara. Si solo pones la IP, añade :81/stream.
     function urlStream(raw) {
       raw = (raw || "").trim();
       if (!raw) return "";
@@ -165,6 +179,7 @@ static const char INDEX_HTML[] PROGMEM = R"html(
       }
     }
 
+    // Guarda la URL y se la pone al <img>. Así empieza el MJPEG.
     function aplicarCam() {
       var url = urlStream(camurl.value);
       camurl.value = url;
@@ -178,6 +193,7 @@ static const char INDEX_HTML[] PROGMEM = R"html(
 
     let vidOn = localStorage.getItem("vid_on") !== "0";
     const vidbtn = document.getElementById("vidbtn");
+    // Pinta el botón Video y, si está on, vuelve a pedir el stream.
     function setVidUi(on, persist) {
       vidOn = on;
       vidbtn.textContent = on ? "Video on" : "Video off";
@@ -201,6 +217,7 @@ static const char INDEX_HTML[] PROGMEM = R"html(
 
     let lampOn = localStorage.getItem("lamp_on") === "1";
     const lampbtn = document.getElementById("lampbtn");
+    // Pinta el botón Flash. persist=false = solo dibujar, no guardar.
     function setLampUi(on, persist) {
       lampOn = on;
       lampbtn.textContent = on ? "Flash on" : "Flash off";
@@ -223,10 +240,13 @@ static const char INDEX_HTML[] PROGMEM = R"html(
     const veln = document.getElementById("veln");
     const lcdtxt = document.getElementById("lcdtxt");
 
+    // Verde / rojo en una pastilla.
     function setPill(el, ok) {
       el.className = ok ? "pill on" : "pill off";
     }
 
+    // Lee "STAT ws=1 r4=0 cam=1" y actualiza Motores y Cam.
+    // La pastilla Web la controla onopen/onclose, no este mensaje.
     function parseStat(msg) {
       if (msg.indexOf("STAT ws=") !== 0) return false;
       var m = msg.match(/^STAT ws=(\d) r4=(\d) cam=(\d)$/);
@@ -236,6 +256,7 @@ static const char INDEX_HTML[] PROGMEM = R"html(
       return true;
     }
 
+    // Manda "SPD n" como mucho cada 100 ms para no inundar el WebSocket.
     function sendSpd(force) {
       veln.textContent = vel.value;
       var now = Date.now();
@@ -246,6 +267,7 @@ static const char INDEX_HTML[] PROGMEM = R"html(
       }
     }
 
+    // Si el ACK es de LAMP o VID, sincroniza los botones con lo que hizo la CAM.
     function syncCamDesdeAck(msg) {
       var m = msg.match(/^ACK (LAMP|VID) ([01])$/);
       if (!m) return false;
@@ -257,12 +279,14 @@ static const char INDEX_HTML[] PROGMEM = R"html(
       return true;
     }
 
+    // Al conectar, le decimos a la CAM el estado que recordamos.
     function enviarEstadoCam() {
       if (!ws || ws.readyState !== 1) return;
       ws.send("VID " + (vidOn ? "1" : "0"));
       ws.send("LAMP " + (lampOn ? "1" : "0"));
     }
 
+    // Quita tildes/emojis y manda "TXT hola" al LCD.
     function enviarTxt() {
       if (ws && ws.readyState === 1) {
         var texto = lcdtxt.value.replace(/[^\x20-\x7E]/g, "");
@@ -270,6 +294,8 @@ static const char INDEX_HTML[] PROGMEM = R"html(
       }
     }
 
+    // Abre el walkie-talkie WebSocket contra el mismo host de la página, ruta /ws.
+    // readyState 1 = OPEN (se puede mandar).
     function conectar() {
       ws = new WebSocket("ws://" + location.host + "/ws");
       ws.onopen = function () {
@@ -322,6 +348,7 @@ static const char INDEX_HTML[] PROGMEM = R"html(
       }
     }
 
+    // Suelta la flecha: deja de verse "apretada" y manda PARAR.
     function pararPad() {
       if (!padActivo) return;
       setPadPressed(padBtn, false);
@@ -330,6 +357,8 @@ static const char INDEX_HTML[] PROGMEM = R"html(
       wsSend("PARAR");
     }
 
+    // Mantener pulsado = ir. pointer capture = aunque el dedo se salga
+    // del botón, seguimos recibiendo el "solté".
     function iniciarPad(cmd, btn, e) {
       if (padActivo === cmd) return;
       if (padActivo) pararPad();
@@ -365,6 +394,7 @@ static const char INDEX_HTML[] PROGMEM = R"html(
       };
     });
 
+    // Si cambias de pestaña o minimizas, frena. Mejor quieto que a ciegas.
     window.addEventListener("blur", pararPad);
     document.addEventListener("visibilitychange", function () {
       if (document.hidden) pararPad();

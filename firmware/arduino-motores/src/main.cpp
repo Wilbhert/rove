@@ -8,18 +8,41 @@
 #include "matrix_frames.h"
 #include "wifi_secrets.h"
 
+// ---------------------------------------------------------------------------
+// Arduino UNO R4 WiFi = el "cuerpo" del robot.
+//
+// Recibe palabras por USB o por TCP (del ESP32 orquestador) y:
+//   - mueve los pines del L298N (ruedas)
+//   - pinta iconos en la matriz LED
+//   - escribe texto en el LCD
+//   - avisa "ALIVE" para que la web sepa que sigue vivo
+// ---------------------------------------------------------------------------
+
+// Pines del driver L298N. Canal A = rueda izquierda, canal B = derecha.
 static const uint8_t PIN_ENA = 5;
 static const uint8_t PIN_IN1 = 6;
 static const uint8_t PIN_IN2 = 7;
 static const uint8_t PIN_IN3 = 8;
 static const uint8_t PIN_IN4 = 9;
 static const uint8_t PIN_ENB = 3;
+
+// El orquestador escucha en el puerto 9000. Es como el número de extensión.
 static const uint16_t PUERTO_TCP = 9000;
+
+// Si no llega ninguna línea en 2 s, paramos por seguridad.
 static const unsigned long TIMEOUT_MS = 2000;
+
+// Esperar 1 s entre reintentos de conexión TCP, para no saturar la red.
 static const unsigned long REINTENTO_MS = 1000;
+
+// Cada 1 s mandamos ALIVE al orquestador.
 static const unsigned long ALIVE_MS = 1000;
+
+// Si el último latido/comando del orquestador tiene más de 3 s, el enlace
+// se considera caído (el LCD muestra "Orq --").
 static const unsigned long ORQ_HB_MS = 3000;
 
+// Cajón donde vamos juntando letras hasta que llega un Enter (\n).
 struct BufferLinea {
   char datos[48];
   uint8_t len;
@@ -40,6 +63,8 @@ unsigned long proximo_alive = 0;
 bool enlace_ok_prev = false;
 bool tcp_conectado_prev = false;
 
+// El LCD I2C suele vivir en la dirección 0x27 o 0x3F.
+// Preguntamos por I2C: si alguien responde, esa es la dirección.
 uint8_t detectar_lcd() {
   Wire.begin();
   Wire.beginTransmission(0x27);
@@ -53,6 +78,8 @@ uint8_t detectar_lcd() {
   return 0;
 }
 
+// Segunda fila del LCD: "Orq ok" o "Orq --", salvo si el usuario
+// mandó un texto propio (entonces no lo pisamos).
 void lcd_enlace(bool ok) {
   if (!lcd_ok || lcd_user_text) {
     return;
@@ -61,10 +88,12 @@ void lcd_enlace(bool ok) {
   lcd.print(ok ? "Orq ok          " : "Orq --          ");
 }
 
+// ¿El cable invisible (TCP + latidos) sigue sano?
 bool orq_enlace_ok() {
   return cli.connected() && (millis() - ultima_linea) <= ORQ_HB_MS;
 }
 
+// Grita "ALIVE" por TCP para que el orquestador encienda la pastilla "Motores".
 void enviar_alive() {
   if (!cli.connected()) {
     return;
@@ -72,6 +101,7 @@ void enviar_alive() {
   cli.print("ALIVE\n");
 }
 
+// Si el enlace cambió (ok <-> caído), actualiza el LCD una sola vez.
 void actualizar_enlace_ui() {
   bool ok = orq_enlace_ok();
   if (ok != enlace_ok_prev) {
@@ -80,6 +110,7 @@ void actualizar_enlace_ui() {
   }
 }
 
+// Elige el dibujo de la matriz según la palabra que acaba de llegar.
 void matrix_por_comando(const char* s) {
   char txt[33];
   if (extraer_txt(s, txt, sizeof(txt))) {
@@ -113,6 +144,7 @@ void matrix_por_comando(const char* s) {
   }
 }
 
+// Enciende el LCD al arrancar y escribe "R4 listo".
 void lcd_boot() {
   delay(250);
   lcd_addr = detectar_lcd();
@@ -134,6 +166,8 @@ void lcd_boot() {
   Serial.println(lcd_addr, HEX);
 }
 
+// Escribe un texto de usuario en las 2 filas. Si viene vacío, vuelve
+// a mostrar el estado del enlace.
 void lcd_texto(const char* txt) {
   if (!lcd_ok) {
     Serial.println("LCD TXT ignorado (sin init)");
@@ -158,6 +192,7 @@ void lcd_texto(const char* txt) {
   }
 }
 
+// Copia la "foto" de pines del struct Robot a los pines de verdad.
 void escribir_pines() {
   analogWrite(PIN_ENA, robot.pins.ena);
   digitalWrite(PIN_IN1, robot.pins.in1 ? HIGH : LOW);
@@ -167,6 +202,8 @@ void escribir_pines() {
   analogWrite(PIN_ENB, robot.pins.enb);
 }
 
+// Freno de emergencia: si algo se rompe (WiFi, TCP, silencio),
+// manda PARAR y muestra el icono de stop.
 void failsafe() {
   if (robot.estado == ESTADO_PARADO && !robot.marcha) {
     escribir_pines();
@@ -178,6 +215,8 @@ void failsafe() {
   Serial.println("FAILSAFE PARAR");
 }
 
+// Limpia la línea, la aplica al robot, pinta pines/matriz/LCD
+// y, si todo fue bien, responde ACK por TCP.
 void procesar_linea(char* s) {
   size_t n = strlen(s);
   while (n > 0 && (s[n - 1] == '\r' || s[n - 1] == '\n' || s[n - 1] == ' ')) {
@@ -210,6 +249,8 @@ void procesar_linea(char* s) {
   Serial.println(s);
 }
 
+// Lee un Stream (USB o TCP) letra a letra. Cuando ve \n, procesa la frase.
+// Si la línea se pasa de 47 letras, la tira: algo raro está pasando.
 void poll_stream(Stream& s, BufferLinea& linea) {
   while (s.available() > 0) {
     char c = (char)s.read();
@@ -227,6 +268,7 @@ void poll_stream(Stream& s, BufferLinea& linea) {
   }
 }
 
+// Intenta conectar al ESP32 orquestador. No insiste más de una vez por segundo.
 void conectar_tcp() {
   if (millis() - ultimo_intento < REINTENTO_MS) {
     return;
@@ -245,6 +287,7 @@ void conectar_tcp() {
   }
 }
 
+// setup() corre una sola vez al encender: pines, LCD, matriz y WiFi.
 void setup() {
   pinMode(PIN_ENA, OUTPUT);
   pinMode(PIN_IN1, OUTPUT);
@@ -282,6 +325,8 @@ void setup() {
   }
 }
 
+// loop() corre en bucle para siempre. Es el "turno de juego" del robot:
+// leer mandos, reconectar si hace falta, latir y frenar si hay silencio.
 void loop() {
   poll_stream(Serial, linea_serial);
   if (WiFi.status() != WL_CONNECTED) {

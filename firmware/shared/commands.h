@@ -4,6 +4,18 @@
 #include <stdio.h>
 #include <string.h>
 
+// ---------------------------------------------------------------------------
+// Diccionario de palabras que se mandan entre la web, el ESP32 orquestador,
+// el Arduino de motores y la cámara.
+//
+// Imagina un walkie-talkie: todos tienen que decir exactamente las mismas
+// palabras ("PARAR", "FWD", "LAMP 1"...) o el otro no entiende.
+// Este archivo es esa lista de palabras y las funciones que las revisan.
+// ---------------------------------------------------------------------------
+
+// ¿Esta palabra es un mando de movimiento o de encendido?
+// Solo acepta: INICIAR, PARAR, FWD, BACK, LEFT, RIGHT.
+// Si alguien manda "fwd" en minúsculas o "corre", aquí se rechaza.
 inline int comando_permitido(const char* s) {
   if (s == 0) {
     return 0;
@@ -13,22 +25,31 @@ inline int comando_permitido(const char* s) {
          strcmp(s, "LEFT") == 0 || strcmp(s, "RIGHT") == 0;
 }
 
+// "HB" = heartbeat (latido). El orquestador lo manda para decir:
+// "sigo vivo, no me apagues los motores".
 inline int es_hb(const char* s) {
   return s != 0 && strcmp(s, "HB") == 0;
 }
 
+// "ALIVE" es el latido del Arduino R4 hacia el orquestador:
+// "los motores siguen conectados".
 inline int es_alive(const char* s) {
   return s != 0 && strcmp(s, "ALIVE") == 0;
 }
 
+// Igual que ALIVE, pero lo manda la cámara: "CAM ALIVE".
 inline int es_cam_alive(const char* s) {
   return s != 0 && strcmp(s, "CAM ALIVE") == 0;
 }
 
+// Un ACK es un "recibido, entendido". Empieza siempre por "ACK ".
 inline int es_ack(const char* s) {
   return s != 0 && strncmp(s, "ACK ", 4) == 0;
 }
 
+// Recorta el "ACK " y deja solo lo que se confirmó (por ejemplo "FWD").
+// out es el cajón donde se copia ese texto. cap es el tamaño del cajón.
+// Devuelve 1 si pudo copiarlo, 0 si el mensaje estaba mal.
 inline int parse_ack(const char* s, char* out, size_t cap) {
   if (s == 0 || out == 0 || cap == 0 || strncmp(s, "ACK ", 4) != 0) {
     return 0;
@@ -46,6 +67,9 @@ inline int parse_ack(const char* s, char* out, size_t cap) {
   return 1;
 }
 
+// Arma el mensaje de estado que ve la web:
+// "STAT ws=1 r4=0 cam=1"  (1 = encendido/conectado, 0 = no).
+// ws = navegador, r4 = Arduino de motores, cam = cámara.
 inline int formar_stat(int ws, int r4, int cam, char* buf, size_t cap) {
   if (buf == 0 || cap < 24) {
     return 0;
@@ -55,6 +79,8 @@ inline int formar_stat(int ws, int r4, int cam, char* buf, size_t cap) {
   return n > 0 && (size_t)n < cap;
 }
 
+// Lo contrario de formar_stat: lee "STAT ws=1 r4=0 cam=1"
+// y guarda cada número en las variables ws, r4 y cam.
 inline int parse_stat(const char* s, int* ws, int* r4, int* cam) {
   if (s == 0 || ws == 0 || r4 == 0 || cam == 0) {
     return 0;
@@ -74,14 +100,19 @@ inline int parse_stat(const char* s, int* ws, int* r4, int* cam) {
   return 1;
 }
 
+// ¿Esta línea la mandó el Arduino hacia arriba (al orquestador)?
+// Solo se espera un latido ALIVE o un ACK.
 inline int linea_uplink_r4(const char* s) {
   return es_alive(s) || es_ack(s);
 }
 
+// ¿Esta línea la mandó la cámara hacia arriba? CAM ALIVE o ACK.
 inline int linea_uplink_cam(const char* s) {
   return es_cam_alive(s) || es_ack(s);
 }
 
+// Lee "LAMP 0" o "LAMP 1" (apagar / encender el flash de la cámara).
+// Si el número no es 0 ni 1, se rechaza.
 inline int parse_lamp(const char* s, int* out) {
   if (s == 0 || out == 0) {
     return 0;
@@ -101,11 +132,13 @@ inline int parse_lamp(const char* s, int* out) {
   return 0;
 }
 
+// Atajo: ¿parece un comando LAMP válido? No nos importa el 0 o el 1.
 inline int es_lamp(const char* s) {
   int n = -1;
   return parse_lamp(s, &n);
 }
 
+// Lee "VID 0" o "VID 1" (apagar / encender el envío de video).
 inline int parse_vid(const char* s, int* out) {
   if (s == 0 || out == 0) {
     return 0;
@@ -125,11 +158,14 @@ inline int parse_vid(const char* s, int* out) {
   return 0;
 }
 
+// Atajo: ¿parece un comando VID válido?
 inline int es_vid(const char* s) {
   int n = -1;
   return parse_vid(s, &n);
 }
 
+// ¿Este texto usa solo letras "seguras" de teclado inglés (ASCII 32-126)?
+// Así evitamos tildes, emojis o caracteres raros que el LCD no pinta bien.
 inline int ascii_ok(const char* s) {
   if (s == 0) {
     return 0;
@@ -143,6 +179,8 @@ inline int ascii_ok(const char* s) {
   return 1;
 }
 
+// Lee "SPD 50" y saca el número de velocidad (0 a 100).
+// No acepta decimales, signos ni números mayores de 100.
 inline int parse_spd(const char* s, int* out) {
   if (s == 0 || out == 0) {
     return 0;
@@ -174,6 +212,10 @@ inline int parse_spd(const char* s, int* out) {
   return 1;
 }
 
+// Saca el texto que va al LCD. Ejemplos:
+//   "TXT"        -> cadena vacía (borrar pantalla)
+//   "TXT hola"   -> "hola"
+// Si hay tildes o el texto es demasiado raro, falla.
 inline int extraer_txt(const char* s, char* out, size_t cap) {
   if (s == 0 || out == 0 || cap == 0) {
     return 0;
@@ -205,6 +247,9 @@ inline int extraer_txt(const char* s, char* out, size_t cap) {
   return 1;
 }
 
+// ¿Esta línea la puede mandar la web al orquestador?
+// Acepta mandos, velocidad, texto LCD, flash y video.
+// Rechaza latidos, ACK y STAT (esos van en el otro sentido).
 inline int linea_desde_ws(const char* s) {
   int spd;
   int lamp = 0;
@@ -239,6 +284,8 @@ inline int linea_desde_ws(const char* s) {
   return 0;
 }
 
+// El LCD tiene 2 filas de 16 letras. Esta función parte un texto largo:
+// primeras 16 letras arriba, las siguientes 16 abajo.
 inline void lcd_partir(const char* txt, char* l1, char* l2) {
   l1[0] = 0;
   l2[0] = 0;

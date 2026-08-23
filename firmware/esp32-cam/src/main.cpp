@@ -5,6 +5,19 @@
 #include "commands.h"
 #include "wifi_secrets.h"
 
+// ---------------------------------------------------------------------------
+// ESP32-CAM = los "ojos" del robot.
+//
+// Dos trabajos independientes:
+//   1) Servir video MJPEG en http://IP:81/stream (el navegador lo pide solo).
+//   2) Conectarse al orquestador por TCP 9001 para LAMP / VID y mandar CAM ALIVE.
+//
+// Según esp32-camera: PIXFORMAT_JPEG + CAMERA_GRAB_LATEST + 2 buffers en PSRAM
+// da un stream continuo. Hay que devolver cada foto con esp_camera_fb_return
+// o se acaba la memoria. Preferences guarda flash/video en la NVS (como
+// un mini archivo que sobrevive a un reinicio).
+// ---------------------------------------------------------------------------
+
 // AI-Thinker: GPIO33 = LED rojo de estado (activo en LOW). GPIO4 = flash del lente.
 static const int PIN_STATUS = 33;
 static const int STATUS_ON = LOW;
@@ -39,6 +52,8 @@ bool vid_tx_on = true;
 bool stream_activo = false;
 bool stream_header = false;
 
+// Mapa de pines de la placa AI-Thinker: cada Yx es un bit de la foto,
+// XCLK es el reloj de la cámara, SIOD/SIOC el bus I2C del sensor.
 #define PWDN_GPIO_NUM 32
 #define RESET_GPIO_NUM -1
 #define XCLK_GPIO_NUM 0
@@ -56,18 +71,21 @@ bool stream_header = false;
 #define HREF_GPIO_NUM 23
 #define PCLK_GPIO_NUM 22
 
+// Recuerda si el video estaba on/off para el próximo encendido.
 void guardar_vid(bool on) {
   prefs.begin(PREF_NS, false);
   prefs.putBool(PREF_VID, on);
   prefs.end();
 }
 
+// Recuerda si el flash estaba on/off.
 void guardar_lamp(bool on) {
   prefs.begin(PREF_NS, false);
   prefs.putBool(PREF_LAMP, on);
   prefs.end();
 }
 
+// Al arrancar, lee esos recuerdos. Video default = on, flash = off.
 void cargar_prefs() {
   prefs.begin(PREF_NS, true);
   vid_tx_on = prefs.getBool(PREF_VID, true);
@@ -75,17 +93,23 @@ void cargar_prefs() {
   prefs.end();
 }
 
+// El LED rojo: en esta placa se enciende poniendo el pin en LOW.
 void set_status_led(bool on) {
   status_on = on;
   digitalWrite(PIN_STATUS, on ? STATUS_ON : STATUS_OFF);
 }
 
+// Enciende o apaga el flash del lente (GPIO4) y lo guarda.
 void set_flash(bool on) {
   flash_on = on;
   digitalWrite(PIN_FLASH, on ? HIGH : LOW);
   guardar_lamp(on);
 }
 
+// Semáforo del LED de estado:
+//   sin WiFi     -> apagado
+//   orquestador  -> fijo
+//   WiFi sí, orq no -> parpadea (está buscando al jefe)
 void status_led_tick() {
   if (WiFi.status() != WL_CONNECTED) {
     set_status_led(false);
@@ -102,6 +126,7 @@ void status_led_tick() {
   }
 }
 
+// Latido hacia el orquestador: "CAM ALIVE".
 void enviar_cam_alive() {
   if (!orq.connected()) {
     orq_ok = false;
@@ -112,6 +137,7 @@ void enviar_cam_alive() {
   orq_ok = true;
 }
 
+// Enciende o apaga el envío de fotos. Si se apaga, cierra el cliente del stream.
 void set_vid_tx(bool on) {
   vid_tx_on = on;
   guardar_vid(on);
@@ -122,6 +148,7 @@ void set_vid_tx(bool on) {
   }
 }
 
+// Confirma al orquestador: "ACK LAMP 1" / "ACK VID 0".
 void enviar_ack(const char* s) {
   if (!orq.connected()) {
     return;
@@ -132,6 +159,7 @@ void enviar_ack(const char* s) {
   orq.flush();
 }
 
+// Traduce las dos palabras que entiende esta placa: LAMP y VID.
 void procesar_orq(char* s) {
   int lamp = 0;
   int vid = 0;
@@ -148,6 +176,7 @@ void procesar_orq(char* s) {
   }
 }
 
+// Junta letras del TCP del orquestador hasta un \n y las procesa.
 void poll_orq() {
   while (orq.connected() && orq.available() > 0) {
     char c = (char)orq.read();
@@ -167,6 +196,7 @@ void poll_orq() {
   }
 }
 
+// Intenta llamar al orquestador cada 2 s si no hay socket.
 void conectar_orq() {
   if (orq.connected()) {
     return;
@@ -188,6 +218,7 @@ void conectar_orq() {
   }
 }
 
+// El "turno" de la cámara con el orquestador: conectar, leer, latir.
 void servicio_orq() {
   conectar_orq();
   poll_orq();
@@ -200,6 +231,8 @@ void servicio_orq() {
   }
 }
 
+// Configura el sensor. Con PSRAM: foto grande (SVGA) y 2 buffers.
+// Sin PSRAM: foto chica (QVGA) en la RAM normal, 1 buffer.
 bool init_camera() {
   camera_config_t cfg = {};
   cfg.ledc_channel = LEDC_CHANNEL_0;
@@ -243,6 +276,7 @@ bool init_camera() {
   return true;
 }
 
+// Alguien abrió /stream. Guardamos ese cliente para irle mandando fotos.
 void iniciar_stream() {
   if (!vid_tx_on) {
     streamServer.client().stop();
@@ -253,6 +287,9 @@ void iniciar_stream() {
   stream_header = false;
 }
 
+// Un frame del video tipo "película de fotos":
+// primero la cabecera HTTP multipart, luego --frame + JPEG + tamaño.
+// multipart/x-mixed-replace = "ve sustituyendo esta foto por la siguiente".
 void stream_tick() {
   if (!vid_tx_on || !stream_activo) {
     return;
@@ -278,6 +315,7 @@ void stream_tick() {
   esp_camera_fb_return(fb);
 }
 
+// setup(): LED, flash, cámara, WiFi y el mini servidor del puerto 81.
 void setup() {
   Serial.begin(115200);
   pinMode(PIN_STATUS, OUTPUT);
@@ -309,6 +347,8 @@ void setup() {
   streamServer.begin(81);
 }
 
+// loop(): hablar con el orquestador, atender HTTP y empujar el siguiente JPEG.
+// servicio_orq se llama dos veces para no dejar el TCP esperando durante el frame.
 void loop() {
   servicio_orq();
   streamServer.handleClient();

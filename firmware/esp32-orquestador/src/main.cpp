@@ -7,6 +7,19 @@
 #include "wifi_secrets.h"
 #include "web_page.h"
 
+// ---------------------------------------------------------------------------
+// ESP32 orquestador = el "centralita" o el árbitro.
+//
+// Hace tres trabajos:
+//   1) Sirve la página web en el puerto 80 (HTML guardado en flash / PROGMEM).
+//   2) Habla con el navegador por WebSocket en /ws (un solo mando a la vez).
+//   3) Reenvía palabras por TCP al Arduino (puerto 9000) y a la CAM (9001).
+//
+// Según ESPAsyncWebServer: onEvent recibe CONNECT / DISCONNECT / DATA,
+// ws.text(id, msg) manda texto a un cliente, y cleanupClients() limpia
+// conexiones fantasma. beginResponse_P sirve el HTML desde PROGMEM.
+// ---------------------------------------------------------------------------
+
 static const int PIN_LED = 2;
 static const uint16_t PUERTO_TCP = 9000;
 static const uint16_t PUERTO_TCP_CAM = 9001;
@@ -15,6 +28,7 @@ static const unsigned long STAT_MS = 500;
 static const unsigned long R4_ALIVE_MS = 3000;
 static const unsigned long CAM_ALIVE_MS = 5000;
 
+// Cajón de letras hasta que llega un Enter. Igual que en el Arduino.
 struct BufferLinea {
   char datos[48];
   uint8_t len;
@@ -42,12 +56,15 @@ BufferLinea linea_r4 = {{0}, 0};
 BufferLinea linea_cam = {{0}, 0};
 char ultimo_ack[48] = {0};
 
+// Deja un mando en la bandeja para que loop() lo envíe al Arduino.
+// El WebSocket corre "en segundo plano", así que no escribimos TCP aquí.
 void encolar(const char* cmd) {
   strncpy(cmd_pendiente, cmd, sizeof(cmd_pendiente) - 1);
   cmd_pendiente[sizeof(cmd_pendiente) - 1] = 0;
   hay_cmd = true;
 }
 
+// Manda una línea a la cámara (LAMP / VID). Si no hay CAM, solo lo anota.
 void tcp_enviar_cam(const char* cmd) {
   if (!cam.connected()) {
     Serial.print("SIN CAM ");
@@ -61,6 +78,7 @@ void tcp_enviar_cam(const char* cmd) {
   Serial.println(cmd);
 }
 
+// Manda una línea al Arduino y parpadea el LED 120 ms (como un "clic").
 void tcp_enviar(const char* cmd) {
   digitalWrite(PIN_LED, HIGH);
   led_apagar = millis() + 120;
@@ -75,6 +93,8 @@ void tcp_enviar(const char* cmd) {
   Serial.println(cmd);
 }
 
+// Líneas que suben del Arduino: ALIVE actualiza el reloj;
+// ACK se reenvía a la web para que vea "ACK FWD".
 void procesar_uplink_r4(char* s) {
   if (es_alive(s)) {
     ultimo_alive_r4 = millis();
@@ -92,6 +112,7 @@ void procesar_uplink_r4(char* s) {
   }
 }
 
+// Igual que arriba, pero para la cámara (CAM ALIVE o ACK LAMP/VID).
 void procesar_uplink_cam(char* s) {
   if (es_cam_alive(s)) {
     ultimo_alive_cam = millis();
@@ -109,6 +130,8 @@ void procesar_uplink_cam(char* s) {
   }
 }
 
+// Lee bytes de un cliente TCP y, al ver \n, llama al handler.
+// handler es un puntero a función: o procesar_uplink_r4 o procesar_uplink_cam.
 void poll_tcp(WiFiClient& cli, BufferLinea& linea, void (*handler)(char*)) {
   while (cli.connected() && cli.available() > 0) {
     char c = (char)cli.read();
@@ -128,16 +151,20 @@ void poll_tcp(WiFiClient& cli, BufferLinea& linea, void (*handler)(char*)) {
   }
 }
 
+// El Arduino está "online" si el socket sigue y el último ALIVE es reciente.
 int calc_r4_online() {
   return r4.connected() && ultimo_alive_r4 != 0 &&
          (millis() - ultimo_alive_r4) <= R4_ALIVE_MS;
 }
 
+// La cámara está "online" si el socket sigue y el último CAM ALIVE es reciente.
 int calc_cam_online() {
   return cam.connected() && ultimo_alive_cam != 0 &&
          (millis() - ultimo_alive_cam) <= CAM_ALIVE_MS;
 }
 
+// Manda STAT a la web, pero no en cada vuelta: solo si cambió algo
+// o pasaron STAT_MS. force=true lo manda ya (al conectar un navegador).
 void enviar_stat(bool force) {
   if (mando_id == 0) {
     return;
@@ -158,6 +185,8 @@ void enviar_stat(bool force) {
   ws.text(mando_id, buf);
 }
 
+// Si todavía no hay cliente en este puerto, acepta al que llama.
+// Un robot o una cámara a la vez por puerto. setNoDelay evita retrasos.
 void aceptar_cliente(WiFiServer& srv, WiFiClient& actual, const char* tag,
                      unsigned long* alive_ts) {
   if (actual.connected()) {
@@ -179,9 +208,13 @@ void aceptar_cliente(WiFiServer& srv, WiFiClient& actual, const char* tag,
   }
 }
 
+// Callback del WebSocket (docs ESPAsyncWebServer):
+// CONNECT = alguien abrió la página, DISCONNECT = cerró la pestaña,
+// DATA = llegó un mensaje de texto (un mando).
 void onWs(AsyncWebSocket* server, AsyncWebSocketClient* client, AwsEventType type,
           void* arg, uint8_t* data, size_t len) {
   if (type == WS_EVT_CONNECT) {
+    // Solo un piloto. Si entra otro, echa al anterior y para el robot.
     if (mando_id != 0 && mando_id != client->id()) {
       server->close(mando_id);
       encolar("PARAR");
@@ -200,6 +233,7 @@ void onWs(AsyncWebSocket* server, AsyncWebSocketClient* client, AwsEventType typ
     }
   } else if (type == WS_EVT_DATA) {
     AwsFrameInfo* info = (AwsFrameInfo*)arg;
+    // Solo mensajes de texto completos en un solo frame (los mandos son cortos).
     if (info->final && info->index == 0 && info->opcode == WS_TEXT) {
       char buf[48];
       size_t n = len < sizeof(buf) - 1 ? len : sizeof(buf) - 1;
@@ -236,12 +270,15 @@ void onWs(AsyncWebSocket* server, AsyncWebSocketClient* client, AwsEventType typ
   }
 }
 
+// Si se cae el WiFi, frena el robot. Mejor quieto que a ciegas.
 void onWifi(WiFiEvent_t event) {
   if (event == ARDUINO_EVENT_WIFI_STA_DISCONNECTED) {
     encolar("PARAR");
   }
 }
 
+// setup(): apaga el detector de brown-out (a veces reinicia el ESP al WiFi),
+// conecta como estación, abre TCP 9000/9001 y el HTTP+WS en el 80.
 void setup() {
   WRITE_PERI_REG(RTC_CNTL_BROWN_OUT_REG, 0);
   pinMode(PIN_LED, OUTPUT);
@@ -279,6 +316,8 @@ void setup() {
   server.begin();
 }
 
+// loop(): aceptar clientes, leer lo que suben, enviar el mando en cola,
+// latir al Arduino, actualizar STAT y apagar el LED.
 void loop() {
   aceptar_cliente(tcp, r4, "R4", &ultimo_alive_r4);
   aceptar_cliente(tcp_cam, cam, "CAM", &ultimo_alive_cam);
